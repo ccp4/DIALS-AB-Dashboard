@@ -70,8 +70,9 @@ cd backend && venv/bin/python3 -m uvicorn main:app --reload
 npm --prefix frontend run dev
 ```
 
-There is effectively no test suite. `backend/test_cohort.py` is the exception — a contract test on
-`/cohort`'s shape (`cd backend && venv/bin/python3 -m pytest`). `test.py` at the repo root is a
+There is effectively no test suite. The exceptions (`cd backend && venv/bin/python3 -m pytest`):
+`backend/test_cohort.py`, a contract test on `/cohort`'s shape, and `backend/test_dataset_id.py`,
+covering both `datasets.txt` formats. `test.py` at the repo root is a
 gitignored scratch file, not a test runner. Otherwise, verification means running the dashboard.
 
 ## Configuration
@@ -142,9 +143,7 @@ api/client.ts                # the one fetch wrapper
 <WORKSPACE_DIR>/
   <run_id>/                       # e.g. xia2-irrmc-inflate-2700
     datasets.txt                  # marker: presence here is what makes a dir a "run"
-    <dataset>/                    # e.g. 5rvh
-      data/
-        <sample>/
+    <results subdir>/             # e.g. 5rvh/data/AML012_16_2847 — layout varies, see below
           dials.estimate_resolution-A.json    # A/B by filename suffix
           dials.estimate_resolution-B.json
           xia2.compare_merging_stats.json
@@ -154,6 +153,18 @@ api/client.ts                # the one fetch wrapper
             ...
 ```
 
+**The results subdir is not a fixed shape — it comes from `datasets.txt`.** The manifest is
+written by the `xia2-irrmc-h5` deploy scripts (`~/sw/xia2-irrmc-h5`) and has had two formats,
+both parsed by `parse_manifest` (`runs/dataset_id.py`):
+
+- **Current**: `<results subdir>\t<image>` per line. The subdir is relative to the run and copies
+  the source data's own layout, so its depth varies: `4cpc/4cpc/data/nat1_M7S2_3`,
+  `5ssc/data/FRS012_08_1`, `sp13193j_4k61/194045_1_E1`. Images may be CBF etc., not only HDF5.
+- **Legacy** (runs up to `xia2-irrmc-inflate-4800`): one absolute `.../{dataset}/data/{sample}_master.h5`
+  per line; results always in `{dataset}/data/{sample}`.
+
+If the deploy scripts change the manifest again, `parse_manifest` is the one place to update.
+
 Run directories are large — inspect one run at a time, don't walk all of them.
 
 Two consequences worth internalising:
@@ -162,15 +173,17 @@ Two consequences worth internalising:
    directory for the per-variant instrumentation files. Extractors handle each differently
    (`_apache_series_builder` switches on filename; mprofile/timing/memory extractors read
    `f.parent.name`).
-2. **`_sample_key()` (renamed from `_top_dir`)** returns `"{parts[1]}/{parts[3]}"` — the composite
-   `dataset/sample` id, not just the dataset. Works only because `LocalWorkspace.list_files()`
-   returns paths relative to the workspace root. Changing what `list_files` returns silently
-   rekeys every result dict. **`dataset` is this composite id everywhere in the backend** —
-   `extract_xia2_datasets` always returns `"dataset/sample"` strings, even for single-sample
-   datasets, and every route/function treats it as an opaque string, splitting only at the
-   filesystem boundary. `runs/dataset_id.py`'s `DatasetSampleId.parse()` is the one place that
-   split happens now — `_dataset_sample_path` and every extractor that used to do
-   `dataset.split("/", 1)` by hand build on it instead. Routes declare it `{dataset:path}` so the
+2. **`dataset` is the composite `"dataset/sample"` id everywhere in the backend** — always
+   composite, even for single-sample datasets, and treated as an opaque string. `dataset` is the
+   results subdir's first component and `sample` is the rest, with interior `data` components
+   removed (so legacy ids stay `5rvh/AML012_16_2847`; current-format ones look like
+   `4cpc/4cpc/nat1_M7S2_3`). `sample` may therefore contain `/`. **An id can't be turned back
+   into a path by string manipulation.** Resolve it through the manifest:
+   `extract_xia2_samples` (id → `DatasetSampleId`, carrying `relpath`), or
+   `_dataset_sample_path(workspace, run_id, dataset)` for a single id. Whole-run walks
+   (`_extract_json_files`) map files back to ids with `_run_sample_key`, by the same manifest. The
+   frontend rebuilds ids as `` `${row.dataset}/${row.sample}` ``, so `str(DatasetSampleId)` must
+   stay exactly that. Routes declare it `{dataset:path}` so the
    embedded `/` survives routing — verified against a live instance, including with a fixed suffix
    after it (e.g. `.../resolution`). **One route-ordering trap this created:** where two routes share a
    `{dataset:path}` prefix and one is a strict suffix-extension of the other
@@ -193,7 +206,7 @@ Two consequences worth internalising:
 - **Extractor**: does all workspace I/O and file parsing. `_extract_json_files` (backs
   `/resolution`, `/merging_stats`) is the one extractor still walking `list_files()` and filtering
   by an exact filename set. Everything else constructs the path directly —
-  `<run_id>/<dataset>/data/<sample>/{A,B}/<filename>` — rather than walking and filtering:
+  `<run_id>/<results subdir>/{A,B}/<filename>` (via `extract_xia2_samples`) — rather than walking and filtering:
   `extract_xia2_summary`, `extract_xia2_timing`, `_extract_memory_files` (backing `/cumulative`
   and `/memory`, rewritten in TODO section 3 after profiling showed the `rglob` walk was the
   entire cost — 1.3–1.65s down to well under 0.2s each). Keep this pattern for anything new that
@@ -227,7 +240,7 @@ Not an interpolation despite the route it replaced (`/raw/interpolated`) being n
 `dials.estimate_resolution-{A,B}.json`'s `cc_half.data` already carries the CC½-threshold crossing
 DIALS itself computed, as a marker line named `"d_min = ... Å"` whose x-coordinate (inverse-
 square-d units) *is* the value. `extract_xia2_cc_half` reads that directly per `(dataset, sample)`
-via `_dataset_sample_path`, the same pattern as every other per-sample extractor. Response shape
+via `extract_xia2_samples`, the same pattern as every other per-sample extractor. Response shape
 matches `/cumulative`: `{"A": [[dataset, value], ...], "B": [...]}`. Kept separate from `/cohort`
 — it's a different DIALS computation (`dials.estimate_resolution`) from the
 `xia2-summary.dat`-derived registry, and doesn't fit the per-`(dataset, sample)` cohort row shape.
@@ -290,8 +303,8 @@ Which pattern to follow depends on the shape of the data the graph needs:
    appears in `/cohort`, `CohortGrid`, and `WhatMovedStrip` with no frontend change.
 2. **A single computed value per (dataset, sample, variant), not from `xia2-summary.dat`** (like
    `cc_half`'s `d_min`, peak memory, cumulative runtime) — a new extractor function in
-   `xia2_extractor.py` that iterates `extract_xia2_datasets`, resolves each sample's path via
-   `DatasetSampleId`/`_dataset_sample_path`, and returns `{"A": [[id, value], ...], "B": [...]}` —
+   `xia2_extractor.py` that resolves each sample's path via
+   `extract_xia2_samples` (iterate its items; `id_.path(run_id)`), and returns `{"A": [[id, value], ...], "B": [...]}` —
    reuse `CCHalfResponse`'s shape/model directly if it fits. Add a route in `routers/runs.py` and
    wire it through `service.py`. Join it into `build_cohort` too if it belongs in the cohort table
    (the way `extract_xia2_memory`/`extract_xia2_cumulative_timing` are).
@@ -303,7 +316,7 @@ Which pattern to follow depends on the shape of the data the graph needs:
    — a small extractor reading one file per variant; use `ABPair[T]` for the response if either
    side may be missing.
 
-Whichever shape: build the path directly — `<run_id>/<dataset>/data/<sample>/{A,B}/<filename>` —
+Whichever shape: build the path directly — `<run_id>/<results subdir>/{A,B}/<filename>` —
 rather than walking and filtering (see "Extractor" above), add a Pydantic model in
 `models/responses.py`, and give any new route the same `valid_run`/`valid_dataset` dependency
 every other route has.
