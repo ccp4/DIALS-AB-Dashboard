@@ -45,7 +45,7 @@ export function noDataGraphic(text = "No data"): object[] {
 /**
  * The real-axes/identity-line shape for an empty A/B parity scatter, before
  * any run is selected — shared by `MemoryABChart`, `CC_halfOverallChart` and
- * `CumulativeTimeTaken`. `axisLabelFormatter`, if given, applies to both axes.
+ * `RuntimeABChart`. `axisLabelFormatter`, if given, applies to both axes.
  */
 interface ParityScatterSkeletonOptions {
     title: string;
