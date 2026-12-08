@@ -71,6 +71,12 @@ class CCHalfResponse(BaseModel):
     B: list[tuple[str, float]]
 
 
+class StageTimingResponse(BaseModel):
+    stages: list[str]
+    A: dict[str, list[tuple[str, float]]]
+    B: dict[str, list[tuple[str, float]]]
+
+
 class TraceSeries(BaseModel):
     name: str
     data: list[tuple[float, float]]

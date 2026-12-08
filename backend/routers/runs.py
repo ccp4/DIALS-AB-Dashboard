@@ -10,6 +10,7 @@ from models import (
     MemoryProfile,
     MemoryEventsResponse,
     DatasetInfoResponse,
+    StageTimingResponse,
 )
 
 router = APIRouter(
@@ -105,6 +106,14 @@ def get_cumulative_memory_timings(run_id: str = Depends(valid_run)):
     Returns cumulative runtime per dataset, summed from xia2-timing.json
     """
     return service.get_xia2_dataset_cumulative_timings(run_id=run_id)
+
+@router.get("/{run_id}/stage_timing", response_model=StageTimingResponse)
+def get_stage_timing(run_id: str = Depends(valid_run)):
+    """
+    Returns each xia2 stage's runtime per dataset, from xia2-timing.json —
+    for comparing A vs B on a single stage rather than the whole job
+    """
+    return service.get_xia2_stage_timing(run_id=run_id)
 
 @router.get("/{run_id}/info/{dataset:path}", response_model=DatasetInfoResponse)
 def get_info(run_id: str = Depends(valid_run), dataset: str = Depends(valid_dataset)):

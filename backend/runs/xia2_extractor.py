@@ -204,6 +204,37 @@ def extract_xia2_cumulative_timing(workspace: Workspace, run_id: str):
 
     return res
 
+def extract_xia2_stage_timing(workspace: Workspace, run_id: str) -> dict:
+    """
+    Runtime of each xia2 stage (`short_command`, e.g. `dials.integrate`) per
+    sample and variant, summed where a stage runs more than once in a job
+    (multi-sweep integrate, repeated `dials.refine`). Lets a comparison be
+    restricted to the stage a B build actually changes, which cumulative
+    runtime can't: A runs before B on the same node, so A's early
+    image-reading stages pay the cold-cache cost and bias the total.
+
+    A sample appears under a stage/variant only if that variant ran the
+    stage — absence is not reported as 0. `stages` is ordered by first
+    appearance, which follows xia2's pipeline order. Shape:
+    `{"stages": [...], "A": {stage: [[id, value], ...]}, "B": {...}}`.
+    """
+    stages: dict[str, None] = {}
+    res = {"A": {}, "B": {}}
+
+    for composite_id, id_ in extract_xia2_samples(workspace, run_id).items():
+        timings = _extract_timing_at(workspace, id_.path(run_id))
+
+        for variant in ("A", "B"):
+            totals: dict[str, float] = {}
+            for event in timings.get(variant, []):
+                totals[event["command"]] = totals.get(event["command"], 0.0) + event["runtime"]
+                stages.setdefault(event["command"], None)
+
+            for stage, total in totals.items():
+                res[variant].setdefault(stage, []).append([composite_id, total])
+
+    return {"stages": list(stages), **res}
+
 def extract_xia2_unit_cell_space(workspace: Workspace, run_id: str, dataset: str) -> dict:
     """Unit cell and spacegroup for each variant, both parsed from a single
     read of `xia2-summary.dat`."""
