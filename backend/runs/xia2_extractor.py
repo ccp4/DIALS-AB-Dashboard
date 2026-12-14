@@ -5,36 +5,37 @@ import logging
 import re
 from bisect import bisect_left
 
-from runs.dataset_id import DatasetSampleId
+from runs.dataset_id import DatasetSampleId, parse_manifest
 
 logger = logging.getLogger(__name__)
 
 
-def _dataset_sample_path(run_id: str, dataset: str) -> str:
-    """`dataset` is a composite `"dataset/sample"` id — resolve it to the sample's directory."""
-    return DatasetSampleId.parse(dataset).path(run_id)
+def extract_xia2_samples(workspace: Workspace, run_id: str) -> dict[str, DatasetSampleId]:
+    """
+    Every selectable sample in a run, keyed by its composite `"dataset/sample"`
+    id (always composite, including single-sample datasets).
+
+    Derived from `datasets.txt` via `parse_manifest`, which handles both
+    manifest formats and records each sample's actual results directory.
+    Each candidate is checked with `exists()`, since some manifest entries
+    have no local results directory (aborted/incomplete processing).
+    """
+    manifest = workspace.read_text(f"{run_id}/datasets.txt")
+    return {
+        str(id_): id_
+        for id_ in parse_manifest(manifest)
+        if workspace.exists(id_.path(run_id))
+    }
 
 def extract_xia2_datasets(workspace: Workspace, run_id: str) -> list:
-    """
-    Every selectable `"dataset/sample"` id for a run — always composite,
-    including single-sample datasets.
+    """Every selectable `"dataset/sample"` id for a run — see `extract_xia2_samples`."""
+    return list(extract_xia2_samples(workspace, run_id))
 
-    Derived from `datasets.txt` (path shape
-    `.../{dataset}/data/{sample}_master.h5`). Each candidate is checked with
-    `exists()`, since some manifest entries have no local `data/{sample}`
-    directory (aborted/incomplete processing).
-    """
-    manifest = workspace.read_text(f"{run_id}/datasets.txt").splitlines()
-
-    result = []
-    for line in manifest:
-        master_path = Path(line.strip())
-        dataset = master_path.parent.parent.name
-        sample = master_path.name.removesuffix("_master.h5")
-        if workspace.exists(f"{run_id}/{dataset}/data/{sample}"):
-            result.append(f"{dataset}/{sample}")
-
-    return result
+def _dataset_sample_path(workspace: Workspace, run_id: str, dataset: str) -> str:
+    """`dataset` is a composite `"dataset/sample"` id — resolve it to the
+    sample's directory via the run's manifest. Raises `KeyError` for an
+    unknown id (routes reject those first, via `valid_dataset`)."""
+    return extract_xia2_samples(workspace, run_id)[dataset].path(run_id)
 
 def extract_xia2_build_info(workspace: Workspace, run_id: str, datasets: list) -> dict:
     """
@@ -45,6 +46,7 @@ def extract_xia2_build_info(workspace: Workspace, run_id: str, datasets: list) -
     `extract_xia2_datasets`'s output.
     """
     result = {"A": None, "B": None}
+    samples = extract_xia2_samples(workspace, run_id)
 
     for dataset in datasets:
         if all(result.values()):
@@ -54,7 +56,7 @@ def extract_xia2_build_info(workspace: Workspace, run_id: str, datasets: list) -
             if result[variant] is not None:
                 continue
 
-            debug_path = f"{_dataset_sample_path(run_id, dataset)}/{variant}/xia2-debug.txt"
+            debug_path = f"{samples[dataset].path(run_id)}/{variant}/xia2-debug.txt"
             if not workspace.exists(debug_path):
                 continue
 
@@ -110,8 +112,7 @@ def extract_xia2_summary(workspace: Workspace, run_id: str) -> list[dict]:
     """
     records = []
 
-    for composite_id in extract_xia2_datasets(workspace, run_id):
-        id_ = DatasetSampleId.parse(composite_id)
+    for id_ in extract_xia2_samples(workspace, run_id).values():
         record = {"dataset": id_.dataset, "sample": id_.sample, "A": None, "B": None}
 
         for variant in ("A", "B"):
@@ -126,7 +127,7 @@ def extract_xia2_summary(workspace: Workspace, run_id: str) -> list[dict]:
 def extract_xia2_dataset_memplot(workspace: Workspace, run_id:str, dataset: str):
     """Memory-over-time trace for a sample, from mprofile.dat's
     `MEM <mem_mb> <timestamp>` lines — reshaped to `[time, mem]` pairs for charting."""
-    data_src = workspace.resolve(_dataset_sample_path(run_id, dataset))
+    data_src = workspace.resolve(_dataset_sample_path(workspace, run_id, dataset))
     files = workspace.list_files(data_src)
     wanted = ["mprofile.dat"]
 
@@ -151,11 +152,13 @@ def extract_xia2_dataset_memplot(workspace: Workspace, run_id:str, dataset: str)
 
 def extract_xia2_timing(workspace: Workspace, run_id: str, dataset: str):
     """Builds the path directly for each variant, from `{A,B}/xia2-timing.json`. Called once per sample."""
-    id_ = DatasetSampleId.parse(dataset)
+    return _extract_timing_at(workspace, _dataset_sample_path(workspace, run_id, dataset))
+
+def _extract_timing_at(workspace: Workspace, sample_dir: str) -> dict:
     res = {"A": [], "B": []}
 
     for variant in ("A", "B"):
-        path = f"{id_.path(run_id)}/{variant}/xia2-timing.json"
+        path = f"{sample_dir}/{variant}/xia2-timing.json"
         if not workspace.exists(path):
             continue
 
@@ -188,8 +191,8 @@ def extract_xia2_cumulative_timing(workspace: Workspace, run_id: str):
     events. Shape: `{"A": [[dataset, value], ...], "B": [...]}`."""
     res = {"A": [],"B": []}
 
-    for composite_id in extract_xia2_datasets(workspace=workspace, run_id=run_id):
-        timings = extract_xia2_timing(workspace=workspace, run_id=run_id, dataset=composite_id)
+    for composite_id, id_ in extract_xia2_samples(workspace, run_id).items():
+        timings = _extract_timing_at(workspace, id_.path(run_id))
 
         for process in ("A", "B"):
             total = 0
@@ -204,7 +207,7 @@ def extract_xia2_cumulative_timing(workspace: Workspace, run_id: str):
 def extract_xia2_unit_cell_space(workspace: Workspace, run_id: str, dataset: str) -> dict:
     """Unit cell and spacegroup for each variant, both parsed from a single
     read of `xia2-summary.dat`."""
-    data_src = workspace.resolve(_dataset_sample_path(run_id, dataset))
+    data_src = workspace.resolve(_dataset_sample_path(workspace, run_id, dataset))
     files = workspace.list_files(data_src)
     wanted = ["xia2-summary.dat"]
 
@@ -230,39 +233,56 @@ def extract_xia2_resolution(workspace: Workspace, run_id: str) -> dict:
          [
             "dials.estimate_resolution-A.json",
             "dials.estimate_resolution-B.json"
-        ]
+        ],
+        key=_run_sample_key(workspace, run_id),
     )
 
 def extract_xia2_dataset_resolution(workspace: Workspace, run_id: str, dataset: str) -> dict:
-    return extract_xia2_resolution(workspace=workspace, run_id=_dataset_sample_path(run_id, dataset))
+    return _extract_json_files(
+        workspace,
+        _dataset_sample_path(workspace, run_id, dataset),
+        ["dials.estimate_resolution-A.json", "dials.estimate_resolution-B.json"],
+        key=lambda _: dataset,
+    )
 
 def extract_xia2_dataset_merging_stats(workspace: Workspace, run_id: str, dataset: str) -> dict:
-    return extract_xia2_merging_stats(workspace=workspace, run_id=_dataset_sample_path(run_id, dataset))
+    return _extract_json_files(
+        workspace,
+        _dataset_sample_path(workspace, run_id, dataset),
+        ["xia2.compare_merging_stats.json"],
+        key=lambda _: dataset,
+    )
 
 def extract_xia2_merging_stats(workspace: Workspace, run_id: str) -> dict:
     return _extract_json_files(
         workspace,
         run_id,
         ["xia2.compare_merging_stats.json"],
+        key=_run_sample_key(workspace, run_id),
     )
 
 def extract_xia2_memory(workspace: Workspace, run_id: str) -> dict:
     return _extract_memory_files(workspace, run_id, "peak_memory-integrate.txt")
 
-def _sample_key(path: Path) -> str:
-    """Composite `"dataset/sample"` id (parts[1]/parts[3]) when the path is
-    deep enough to have both; falls back to just the dataset, or "overall",
-    for shallower paths."""
-    if len(path.parts) > 3:
-        return f"{path.parts[1]}/{path.parts[3]}"
-    if len(path.parts) > 1:
-        return path.parts[1]
-    return "overall"
+def _run_sample_key(workspace: Workspace, run_id: str):
+    """Maps a workspace-relative file path to its sample's composite id, by
+    the run's manifest. Files outside any sample directory key as "overall"."""
+    by_dir = {id_.path(run_id): composite for composite, id_ in extract_xia2_samples(workspace, run_id).items()}
 
-def _extract_json_files(workspace: Workspace, run_id: str, names: list[str]) -> dict:
-    """Walks `list_files()` and filters by an exact filename set — the one
-    extractor here that doesn't build the path directly."""
-    files = workspace.list_files(workspace.resolve(run_id))
+    def key(path: Path) -> str:
+        for parent in Path(path).parents:
+            composite = by_dir.get(parent.as_posix())
+            if composite is not None:
+                return composite
+        return "overall"
+
+    return key
+
+def _extract_json_files(workspace: Workspace, root: str, names: list[str], key) -> dict:
+    """Walks `list_files()` under `root` and filters by an exact filename set —
+    the one extractor here that doesn't build the path directly. `key` maps
+    each matching file's workspace-relative path to its result key."""
+    files = workspace.list_files(workspace.resolve(root))
     wanted = set(names)
 
     result = {}
@@ -277,7 +297,7 @@ def _extract_json_files(workspace: Workspace, run_id: str, names: list[str]) -> 
             logger.warning("Skipping corrupt JSON at %s", f)
             continue
 
-        td = _sample_key(f)
+        td = key(f)
         result.setdefault(td, {})
         result[td][f.name] = parsed
 
@@ -294,9 +314,9 @@ def extract_xia2_cc_half(workspace: Workspace, run_id: str) -> dict:
     """
     result = {"A": [], "B": []}
 
-    for composite_id in extract_xia2_datasets(workspace, run_id):
+    for composite_id, id_ in extract_xia2_samples(workspace, run_id).items():
         for variant in ("A", "B"):
-            path = f"{_dataset_sample_path(run_id, composite_id)}/dials.estimate_resolution-{variant}.json"
+            path = f"{id_.path(run_id)}/dials.estimate_resolution-{variant}.json"
             if not workspace.exists(path):
                 continue
 
@@ -323,8 +343,7 @@ def _extract_memory_files(workspace: Workspace, run_id: str, filename: str) -> d
     pattern = re.compile(r"[-+]?\d*\.\d+|\d+")
     result = {}
 
-    for composite_id in extract_xia2_datasets(workspace, run_id):
-        id_ = DatasetSampleId.parse(composite_id)
+    for composite_id, id_ in extract_xia2_samples(workspace, run_id).items():
         entry = result.setdefault(composite_id, {})
 
         for variant in ("A", "B"):
