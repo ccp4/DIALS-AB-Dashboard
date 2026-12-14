@@ -423,7 +423,9 @@ selected run); like `useUrlParamList`, its setter takes the full next value rath
 Both pages read selected runs from the **same `runs` parameter**, so a link carries a selection
 across the two views. Also on the URL: `RunMetricPanel`'s per-run dataset choice/sync toggle
 (`${metric}_ds` map, `${metric}_sync`), `MemoryProfilerPlot`'s dataset (`ds_${run}`), `RuntimeABChart`'s stage (`stage`, one value shared
-by every run's chart so they compare the same stage; absent means whole-job runtime), and
+by every run's chart so they compare the same stage; absent means whole-job runtime),
+`MultiRunSelector`'s option order (`run_sort=newest`; absent means natural name order via
+`utils/runSort.ts` — `/runs` itself returns newest first, by the `datasets.txt` mtime), and
 `DatasetChart`'s trace selection (`trace_${urlKey}`, `urlKey` supplied by the caller — `RunPanel`
 passes `${metric}_${runId}`, `DatasetDetailPage` passes `"resolution"`/`"merging_stats"` — since
 more than one `DatasetChart` instance can be on screen at once and its two call sites don't share
