@@ -33,10 +33,15 @@ None of this is derivable from the code; all of it affects correctness.
   `_clean_trace_data`. Don't conflate the two.
 - **Direction of "better" varies by metric** — lower is better for memory/runtime, lower `d_min`
   is better for resolution. No single sign convention.
-- **A always runs before B on the same node** (in `xia2-irrmc-full2`, A started first in 91/91
-  samples), so A's early image-reading stages (`dials.generate_mask`, `dials.find_spots`) pay the
-  cold-cache cost and **whole-job runtime is biased towards B**. A B build that changes one stage
-  should be judged on that stage: `RuntimeABChart`'s stage selector, backed by
+- **Run order: older runs always ran A before B on the same node** (in `xia2-irrmc-full2`, A
+  started first in 91/91 samples), so A's early image-reading stages (`dials.generate_mask`,
+  `dials.find_spots`) paid the cold-cache cost and **whole-job runtime is biased towards B** in
+  those runs. Since Dec 2026, xia2-irrmc-h5 copies each sweep's images to node-local disk first
+  and **alternates the order between samples**, recording it in `<results subdir>/arm_order.txt`
+  (e.g. `B A`); in an A/A test of that setup the total B/A runtime was 1.006. `/stage_timing`
+  returns `arm_order` counts (`A_first`/`B_first`/`unknown` — no file means an older, A-first
+  run), and `RuntimeABChart` words its note accordingly. Either way, a B build that changes one
+  stage should be judged on that stage: `RuntimeABChart`'s stage selector, backed by
   `/runs/{run_id}/stage_timing` (per-stage runtime, summed over repeated calls in a job; a stage a
   variant didn't run is absent, not 0).
 - **Never summarise A vs B from a regression gradient alone** — a non-zero intercept can cross the
@@ -153,6 +158,8 @@ api/client.ts                # the one fetch wrapper
           dials.estimate_resolution-A.json    # A/B by filename suffix
           dials.estimate_resolution-B.json
           xia2.compare_merging_stats.json
+          arm_order.txt                       # e.g. "B A"; newer runs only (see Domain conventions)
+          staging.txt                         # image-copy wait/time; newer runs only, unused here
           A/                                  # A/B by parent directory name
             mprofile.dat, peak_memory-integrate.txt, xia2-timing.json, xia2-summary.dat
           B/

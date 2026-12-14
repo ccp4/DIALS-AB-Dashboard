@@ -17,6 +17,9 @@ interface StageTimingResponse {
   stages: string[];
   A: Record<string, [string, number][]>;
   B: Record<string, [string, number][]>;
+  // Samples by which variant ran first; `unknown` = older runs (no
+  // arm_order.txt), which always ran A first.
+  arm_order: { A_first: number; B_first: number; unknown: number };
 }
 
 const ALL_STAGES = "All stages (cumulative)";
@@ -27,8 +30,10 @@ const ALL_STAGES = "All stages (cumulative)";
  * so every run's chart compares the same stage.
  *
  * Whole-job runtime is a poor measure of a B build that changes only one
- * stage: A runs before B on the same node, so A's early image-reading
- * stages pay the cold-cache cost and the total is biased towards B.
+ * stage. In older runs it is also biased towards B: A always ran first on the
+ * same node, so A's early image-reading stages paid the cold-cache cost.
+ * Newer runs stage the images on local disk and alternate the order, which
+ * `arm_order` shows; the note below says which case applies.
  */
 function RuntimeABChart({ run }: { run?: string }) {
   const [stage, setStage] = useUrlParam("stage");
@@ -46,6 +51,9 @@ function RuntimeABChart({ run }: { run?: string }) {
 
   const title = `${stage ?? "Cumulative"} Runtime: A vs B`;
 
+  const order = stages.data?.arm_order;
+  const alternated = !!order && order.B_first > 0;
+
   const selector = (
     <Box sx={{ mb: 2 }}>
       <Autocomplete
@@ -62,10 +70,15 @@ function RuntimeABChart({ run }: { run?: string }) {
           {run} has no {stage} stage.
         </Typography>
       )}
-      {!stage && run && (
+      {!stage && run && order && (
         <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-          Whole-job runtime includes stages B may not change, and A runs before B, so A pays the
-          cold-cache image reads. Select the stage B changes for a fairer comparison.
+          {alternated
+            ? `Run order alternated (A first in ${order.A_first}, B first in ${order.B_first} samples), ` +
+              "so it doesn't bias the whole-job comparison. Whole-job runtime still includes stages " +
+              "B may not change: select the stage B changes for the most direct comparison."
+            : "Whole-job runtime includes stages B may not change, and in this run A ran before B " +
+              "in every sample, so A paid the cold-cache image reads. Select the stage B changes " +
+              "for a fairer comparison."}
         </Typography>
       )}
     </Box>
