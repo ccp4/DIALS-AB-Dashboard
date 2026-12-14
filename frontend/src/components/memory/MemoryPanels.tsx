@@ -6,7 +6,7 @@ import LoadingState from "../LoadingState";
 import MemoryABChart from "./MemoryABChart";
 import MemoryComparisonBlock from "./MemoryComparisonBlock";
 import MemoryProfilerPlot from "./MemoryProfilerPlot";
-import CumulativeTimeTaken from "./CumulativeTimeTaken";
+import RuntimeABChart from "./RuntimeABChart";
 import { useApiAll } from "../../hooks/useApi";
 
 interface MemoryStatusRow {
@@ -103,14 +103,14 @@ export default function MemoryPanels({ runs }: { runs: string[] }) {
 			))}
 
 			{Object.keys(data).length === 0 ? (
-				<ErrorBoundary label="cumulative timings" resetKeys={runs}>
-					<CumulativeTimeTaken />
+				<ErrorBoundary label="runtime" resetKeys={runs}>
+					<RuntimeABChart />
 				</ErrorBoundary>
 			) : Object.keys(data).map(run => (
 				<React.Fragment key={run}>
-					<h3>{run} cumulative time taken</h3>
-					<ErrorBoundary label={`${run} cumulative timings`} resetKeys={[run]}>
-						<CumulativeTimeTaken run={run} />
+					<h3>{run} runtime</h3>
+					<ErrorBoundary label={`${run} runtime`} resetKeys={[run]}>
+						<RuntimeABChart run={run} />
 					</ErrorBoundary>
 				</React.Fragment>
 			))}

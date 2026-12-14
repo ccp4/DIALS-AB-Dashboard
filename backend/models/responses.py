@@ -71,6 +71,21 @@ class CCHalfResponse(BaseModel):
     B: list[tuple[str, float]]
 
 
+class ArmOrderCounts(BaseModel):
+    """Samples by which variant xia2-irrmc-h5 ran first (`arm_order.txt`);
+    `unknown` covers older runs, which have no such file and ran A first."""
+    A_first: int
+    B_first: int
+    unknown: int
+
+
+class StageTimingResponse(BaseModel):
+    stages: list[str]
+    A: dict[str, list[tuple[str, float]]]
+    B: dict[str, list[tuple[str, float]]]
+    arm_order: ArmOrderCounts
+
+
 class TraceSeries(BaseModel):
     name: str
     data: list[tuple[float, float]]

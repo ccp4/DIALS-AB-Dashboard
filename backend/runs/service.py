@@ -1,4 +1,4 @@
-from runs.xia2_extractor import extract_xia2_resolution, extract_xia2_dataset_resolution, extract_xia2_dataset_merging_stats, extract_xia2_memory, extract_xia2_merging_stats, extract_xia2_datasets, extract_xia2_dataset_memplot, extract_xia2_timing, extract_xia2_unit_cell_space, extract_xia2_cumulative_timing, extract_xia2_summary, extract_xia2_build_info, extract_xia2_cc_half
+from runs.xia2_extractor import extract_xia2_resolution, extract_xia2_dataset_resolution, extract_xia2_dataset_merging_stats, extract_xia2_memory, extract_xia2_merging_stats, extract_xia2_datasets, extract_xia2_dataset_memplot, extract_xia2_timing, extract_xia2_unit_cell_space, extract_xia2_cumulative_timing, extract_xia2_stage_timing, extract_xia2_summary, extract_xia2_build_info, extract_xia2_cc_half
 from runs.xia2_processor import process_xia2_data, clean_xia2_data, process_xia2_memory_data, build_cohort
 from runs.metrics import METRICS
 
@@ -74,6 +74,9 @@ class RunService:
 
     def get_xia2_dataset_cumulative_timings(self, run_id: str):
         return extract_xia2_cumulative_timing(self.workspace, run_id=run_id)
+
+    def get_xia2_stage_timing(self, run_id: str):
+        return extract_xia2_stage_timing(self.workspace, run_id=run_id)
 
     def get_xia2_cell_space(self, run_id: str, dataset: str):
         return extract_xia2_unit_cell_space(self.workspace, run_id=run_id, dataset=dataset)

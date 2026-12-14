@@ -204,6 +204,53 @@ def extract_xia2_cumulative_timing(workspace: Workspace, run_id: str):
 
     return res
 
+def extract_xia2_stage_timing(workspace: Workspace, run_id: str) -> dict:
+    """
+    Runtime of each xia2 stage (`short_command`, e.g. `dials.integrate`) per
+    sample and variant, summed where a stage runs more than once in a job
+    (multi-sweep integrate, repeated `dials.refine`). Lets a comparison be
+    restricted to the stage a B build actually changes, which cumulative
+    runtime can't, and in older runs the total is biased by run order too
+    (see `_arm_order`).
+
+    A sample appears under a stage/variant only if that variant ran the
+    stage — absence is not reported as 0. `stages` is ordered by first
+    appearance, which follows xia2's pipeline order. `arm_order` counts the
+    samples by which variant ran first. Shape:
+    `{"stages": [...], "A": {stage: [[id, value], ...]}, "B": {...},
+      "arm_order": {"A_first": n, "B_first": n, "unknown": n}}`.
+    """
+    stages: dict[str, None] = {}
+    res = {"A": {}, "B": {}}
+    arm_order = {"A_first": 0, "B_first": 0, "unknown": 0}
+
+    for composite_id, id_ in extract_xia2_samples(workspace, run_id).items():
+        timings = _extract_timing_at(workspace, id_.path(run_id))
+        arm_order[_arm_order(workspace, id_.path(run_id))] += 1
+
+        for variant in ("A", "B"):
+            totals: dict[str, float] = {}
+            for event in timings.get(variant, []):
+                totals[event["command"]] = totals.get(event["command"], 0.0) + event["runtime"]
+                stages.setdefault(event["command"], None)
+
+            for stage, total in totals.items():
+                res[variant].setdefault(stage, []).append([composite_id, total])
+
+    return {"stages": list(stages), **res, "arm_order": arm_order}
+
+def _arm_order(workspace: Workspace, sample_dir: str) -> str:
+    """Which variant ran first in a sample: `"A_first"`, `"B_first"` or
+    `"unknown"`. From `arm_order.txt` (e.g. `B A`), which xia2-irrmc-h5 writes
+    since it began alternating the order between samples. Older runs have no
+    such file, but always ran A first; they come back `"unknown"`, and the
+    frontend treats a run with no `B_first` samples as biased."""
+    path = f"{sample_dir}/arm_order.txt"
+    if not workspace.exists(path):
+        return "unknown"
+    first = workspace.read_text(path).split()[:1]
+    return {"A": "A_first", "B": "B_first"}.get(first[0] if first else "", "unknown")
+
 def extract_xia2_unit_cell_space(workspace: Workspace, run_id: str, dataset: str) -> dict:
     """Unit cell and spacegroup for each variant, both parsed from a single
     read of `xia2-summary.dat`."""
