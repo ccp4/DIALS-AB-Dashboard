@@ -33,3 +33,11 @@ def test_tab_separated_results_subdirs_of_any_depth():
 def test_ids_that_would_collide_fall_back_to_full_relpath():
     text = "p/data/s\t/x/a.cbf\np/s\t/x/b.cbf\n"
     assert [str(i) for i in parse_manifest(text)] == ["p/data/s", "p/s"]
+
+
+def test_three_column_manifest_with_sweep_bytes():
+    # Since image staging, each line also carries the sweep's size in bytes.
+    text = "4cpc/4cpc/data/nat1_M7S2_3\t/x/4cpc/4cpc/data/nat1_M7S2_3_00001.cbf\t22429610178\n"
+    assert parse_manifest(text) == [
+        DatasetSampleId("4cpc", "4cpc/nat1_M7S2_3", "4cpc/4cpc/data/nat1_M7S2_3"),
+    ]

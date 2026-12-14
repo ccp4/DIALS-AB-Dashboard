@@ -163,7 +163,9 @@ api/client.ts                # the one fetch wrapper
 written by the `xia2-irrmc-h5` deploy scripts (`~/sw/xia2-irrmc-h5`) and has had two formats,
 both parsed by `parse_manifest` (`runs/dataset_id.py`):
 
-- **Current**: `<results subdir>\t<image>` per line. The subdir is relative to the run and copies
+- **Current**: `<results subdir>\t<image>\t<sweep bytes>` per line. The bytes column (used for
+  image staging) only exists in runs from Dec 2026 on, and `parse_manifest` reads only the first
+  column. The subdir is relative to the run and copies
   the source data's own layout, so its depth varies: `4cpc/4cpc/data/nat1_M7S2_3`,
   `5ssc/data/FRS012_08_1`, `sp13193j_4k61/194045_1_E1`. Images may be CBF etc., not only HDF5.
 - **Legacy** (runs up to `xia2-irrmc-inflate-4800`): one absolute `.../{dataset}/data/{sample}_master.h5`
