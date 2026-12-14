@@ -38,7 +38,9 @@ def parse_manifest(text: str) -> list[DatasetSampleId]:
     """
     Parses a run's `datasets.txt`, in either format xia2-irrmc-h5 has written:
 
-    - **Current**: `<results subdir>\\t<image>` per line. The results subdir is
+    - **Current**: `<results subdir>\\t<image>\\t<sweep bytes>` per line (the
+      bytes column was added with image staging; earlier runs have only the
+      first two). Only the first column is used. The results subdir is
       relative to the run directory and mirrors the source data's layout —
       `4cpc/4cpc/data/nat1_M7S2_3`, `5ssc/data/FRS012_08_1`,
       `sp13193j_4k61/194045_1_E1` are all valid.
